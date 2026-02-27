@@ -31,12 +31,9 @@ export const ingestTranscript = inngest.createFunction(
     });
 
     // Step 2: Normalize raw content (deterministic — for hashing only)
-    const normalizedContent = await step.run(
-      "normalize-content",
-      async () => {
-        return normalizeTranscript(rawContent);
-      }
-    );
+    const normalizedContent = await step.run("normalize-content", async () => {
+      return normalizeTranscript(rawContent);
+    });
 
     // Step 3: Hash the normalized content
     const contentHash = await step.run("hash-content", async () => {
@@ -44,11 +41,12 @@ export const ingestTranscript = inngest.createFunction(
     });
 
     // Step 4: Check DB for existing hash (excluding current transcript ID)
+    // Step 4: Check DB for existing hash (excluding current transcript ID)
     const duplicate = await step.run("check-duplicate-hash", async () => {
       const supabase = createAdminClient();
       const { data, error } = await supabase
         .from("transcripts")
-        .select("id")
+        .select("id, pipeline_stage") // Fetch stage to check for failures
         .eq("content_hash", contentHash)
         .neq("id", transcriptId)
         .eq("is_symlink", false)
@@ -59,11 +57,39 @@ export const ingestTranscript = inngest.createFunction(
         throw new Error(`Failed to check for duplicate hash: ${error.message}`);
       }
 
-      return data as { id: string } | null;
+      return data as { id: string; pipeline_stage: string } | null;
     });
 
     // Step 5: If duplicate — mark as symlink and return early
     if (duplicate) {
+      // If the existing canonical record failed, revive it for the benefit of both users
+      if (duplicate.pipeline_stage === "failed") {
+        await step.run("revive-failed-canonical", async () => {
+          const supabase = createAdminClient();
+          const { error } = await supabase
+            .from("transcripts")
+            .update({
+              pipeline_stage: "pending",
+              error_message: null,
+            })
+            .eq("id", duplicate.id);
+
+          if (error) {
+            throw new Error(`Failed to revive canonical: ${error.message}`);
+          }
+        });
+
+        // Re-trigger the pipeline for the canonical record
+        await step.sendEvent("retrigger-canonical-pipeline", {
+          name: "transcript/submitted",
+          data: {
+            transcriptId: duplicate.id,
+            rawContent,
+            userEmail, // Using current user's email for throttle bucket is intentional
+          },
+        });
+      }
+
       await step.run("mark-as-symlink", async () => {
         const supabase = createAdminClient();
         const { error } = await supabase
@@ -72,14 +98,16 @@ export const ingestTranscript = inngest.createFunction(
             is_symlink: true,
             symlink_target_id: duplicate.id,
             pipeline_stage: "duplicate",
-            content_hash: contentHash,
+            // NOTE: Do NOT set content_hash here. The unique constraint on the hash field
+            // means only the 'canonical' record should own it. The symlink retains
+            // its initial random UUID hash from the API insert.
             normalized_content: normalizedContent,
           })
           .eq("id", transcriptId);
 
         if (error) {
           throw new Error(
-            `Failed to mark transcript as symlink: ${error.message}`
+            `Failed to mark transcript as symlink: ${error.message}`,
           );
         }
       });
@@ -99,9 +127,7 @@ export const ingestTranscript = inngest.createFunction(
         .eq("id", transcriptId);
 
       if (error) {
-        throw new Error(
-          `Failed to save normalized content: ${error.message}`
-        );
+        throw new Error(`Failed to save normalized content: ${error.message}`);
       }
     });
 
@@ -112,5 +138,5 @@ export const ingestTranscript = inngest.createFunction(
     });
 
     return { status: "ingested", transcriptId };
-  }
+  },
 );
