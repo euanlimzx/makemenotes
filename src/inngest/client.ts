@@ -26,6 +26,6 @@ type Events = {
 };
 
 export const inngest = new Inngest({
-  id: "notemaker",
+  id: "makemenotes",
   schemas: new EventSchemas().fromRecord<Events>(),
 });

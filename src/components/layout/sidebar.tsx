@@ -27,7 +27,7 @@ export function Sidebar({ transcripts }: SidebarProps) {
     <aside className="w-64 h-screen bg-white border-r border-gray-200 flex flex-col fixed left-0 top-0">
       {/* Brand */}
       <div className="px-6 py-5 border-b border-gray-200">
-        <h1 className="text-xl font-bold text-gray-900">Notemaker</h1>
+        <h1 className="text-xl font-bold text-gray-900">makemenotes</h1>
       </div>
 
       {/* Nav Links */}

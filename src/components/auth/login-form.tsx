@@ -42,7 +42,7 @@ export function LoginForm() {
     <form onSubmit={handleSubmit} className="space-y-4">
       <div className="text-center mb-8">
         <h1 className="text-2xl font-bold text-gray-900">
-          Sign in to Notemaker
+          Sign in to makemenotes
         </h1>
         <p className="text-gray-600 mt-2">Transform lectures into study notes</p>
       </div>
